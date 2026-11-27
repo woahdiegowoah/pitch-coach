@@ -74,3 +74,38 @@ export function scalePitchClasses(tonicPc, scale) {
 export function keyLabels(scale) {
   return Array.from({ length: 12 }, (_, pc) => pcName(pc, prefersFlats(pc, scale === 'none' ? 'major' : scale)));
 }
+
+// ---------------------------------------------------------------------------
+// Intervals and tuning
+// ---------------------------------------------------------------------------
+
+/** The intervals you can practise in the Harmony tab, in semitones. */
+export const INTERVALS = [
+  { semis: 0, short: 'Unison', label: 'unison' },
+  { semis: 3, short: 'm3', label: 'minor 3rd' },
+  { semis: 4, short: 'M3', label: 'major 3rd' },
+  { semis: 5, short: '4th', label: 'perfect 4th' },
+  { semis: 7, short: '5th', label: 'perfect 5th' },
+  { semis: 8, short: 'm6', label: 'minor 6th' },
+  { semis: 9, short: 'M6', label: 'major 6th' },
+  { semis: 12, short: 'Octave', label: 'octave' },
+];
+
+/**
+ * How far a sung pitch is from a target note, ignoring which octave you sing in.
+ * (A man singing a woman's harmony part an octave down still counts as on target.)
+ * Returns { cents, octaves }: cents is −600…+600, octaves is how many octaves away.
+ */
+export function offsetFromTarget(sungMidi, targetMidi) {
+  const diff = sungMidi - targetMidi;
+  const octaves = Math.round(diff / 12);
+  return { cents: (diff - octaves * 12) * 100, octaves };
+}
+
+/** Colour band for a cents offset: 'good' ≤10, 'close' ≤30, otherwise 'off'. */
+export function tuningStatus(cents) {
+  const a = Math.abs(cents);
+  if (a <= 10) return 'good';
+  if (a <= 30) return 'close';
+  return 'off';
+}

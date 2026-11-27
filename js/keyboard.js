@@ -4,6 +4,8 @@
 // • Multi-touch: every finger is tracked separately.
 // • Slide-to-play: drag a finger across keys and each new key sounds.
 // • Highlights the notes of the selected key/scale.
+// • Can glow a "target" key (the note to sing), coloured green/yellow/red
+//   by how close you are, and light up notes the app is playing.
 //
 // This file only draws keys and reports presses. It doesn't make sound itself:
 // you pass in onNoteOn / onNoteOff callbacks and decide what happens.
@@ -12,9 +14,12 @@ import { isBlack, midiToName, pcName, pitchClass } from './notes.js';
 
 const SPAN = 24; // semitones from the lowest to the highest key (2 octaves)
 
-export function createKeyboard(container, { onNoteOn, onNoteOff, start = 48 } = {}) {
+export function createKeyboard(container, { onNoteOn, onNoteOff, onShift, start = 48, minStart = 36, maxStart = 60 } = {}) {
   let startMidi = start;
   let scale = null; // { pcs: Set, tonicPc, flats } or null
+  let target = null; // MIDI note to glow, or null
+  let targetStatus = null; // 'good' | 'close' | 'off' | null
+  const played = new Set(); // notes the app is playing right now
   const keyEls = new Map(); // midi → element
 
   // Which key each finger (pointer) is currently on: pointerId → midi | null
@@ -59,6 +64,37 @@ export function createKeyboard(container, { onNoteOn, onNoteOff, start = 48 } = 
       container.appendChild(el);
     }
     paintScale();
+    paintTarget();
+    for (const m of played) keyEls.get(m)?.classList.add('played');
+  }
+
+  // The target key glows; its colour shows how close your voice is.
+  function paintTarget() {
+    for (const [midi, el] of keyEls) {
+      const isTarget = midi === target;
+      el.classList.toggle('target', isTarget);
+      if (isTarget && targetStatus) el.dataset.status = targetStatus;
+      else delete el.dataset.status;
+    }
+  }
+
+  // Move the 2-octave window so lo..hi is visible (as much as fits).
+  function fitWindow(lo, hi) {
+    if (lo >= startMidi && hi <= startMidi + SPAN) return;
+    let best = startMidi;
+    let bestMissing = Infinity;
+    for (let s = minStart; s <= maxStart; s += 12) {
+      const missing = Math.max(0, s - lo) + Math.max(0, hi - (s + SPAN));
+      if (missing < bestMissing) {
+        bestMissing = missing;
+        best = s;
+      }
+    }
+    if (best !== startMidi) {
+      startMidi = best;
+      render();
+      onShift?.(startMidi);
+    }
   }
 
   // Mark scale notes and refresh labels (sharps or flats depending on key).
@@ -169,6 +205,36 @@ export function createKeyboard(container, { onNoteOn, onNoteOff, start = 48 } = 
     setScale(pcs, tonicPc = 0, flats = false) {
       scale = pcs ? { pcs, tonicPc, flats } : null;
       paintScale();
+    },
+    /** Glow the note you should sing (null to clear). */
+    setTarget(midi) {
+      if (midi === target) return;
+      target = midi;
+      targetStatus = null;
+      paintTarget();
+    },
+    /** Colour the target key: 'good' | 'close' | 'off' | null. */
+    setTargetStatus(status) {
+      if (status === targetStatus) return;
+      targetStatus = status;
+      const el = keyEls.get(target);
+      if (!el) return;
+      if (status) el.dataset.status = status;
+      else delete el.dataset.status;
+    },
+    /** Light up (or un-light) a note the app is playing. */
+    setPlayed(midi, on) {
+      if (on) played.add(midi);
+      else played.delete(midi);
+      keyEls.get(midi)?.classList.toggle('played', on);
+    },
+    /** Shift octaves if needed so this note is on screen. */
+    ensureVisible(midi) {
+      fitWindow(midi, midi);
+    },
+    /** Shift octaves so as much of lo..hi as possible is on screen. */
+    showRange(lo, hi) {
+      fitWindow(lo, hi);
     },
     releaseAll,
   };

@@ -3,12 +3,12 @@
 // Strategy:
 //   • App files (HTML/CSS/JS on this site): try the network first so you always
 //     get the newest version, fall back to the cached copy when offline.
-//   • CDN files (Tone.js, piano samples): their URLs never change, so serve from
-//     cache first and only hit the network if they're missing.
+//   • CDN files (Tone.js, Pitchy, piano samples): their URLs never change, so
+//     serve from cache first and only hit the network if they're missing.
 //
 // Bump VERSION whenever app files change so old caches get cleaned up.
 
-const VERSION = 'v1-phase1';
+const VERSION = 'v2';
 const APP_CACHE = `pitch-coach-app-${VERSION}`;
 const CDN_CACHE = 'pitch-coach-cdn-v1';
 
@@ -19,9 +19,13 @@ const APP_FILES = [
   './manifest.json',
   './js/app.js',
   './js/audio.js',
+  './js/harmony.js',
   './js/keyboard.js',
+  './js/metronome.js',
   './js/notes.js',
+  './js/pitch.js',
   './js/storage.js',
+  './js/tuner.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -37,6 +41,10 @@ const PIANO_FILES = [
 
 const CDN_FILES = [
   'https://cdn.jsdelivr.net/npm/tone@14.7.77/build/Tone.js',
+  'https://cdn.jsdelivr.net/npm/pitchy@4.1.0/+esm',
+  // Pitchy's own dependency. If jsDelivr ever serves a different path, the
+  // runtime cache below still picks it up the first time the tuner loads.
+  'https://cdn.jsdelivr.net/npm/fft.js@4.0.4/+esm',
   ...PIANO_FILES,
 ];
 

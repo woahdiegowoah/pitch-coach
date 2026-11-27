@@ -1,12 +1,20 @@
-// app.js — wires the screen together: tabs, controls, keyboard and audio.
+// app.js — wires the screen together: tabs, the Play tab controls, keyboard,
+// stats, and the Tune / Harmony tabs.
 //
-// Each feature lives in its own module (audio.js, keyboard.js, storage.js …).
-// This file just connects the buttons on screen to those modules and saves
-// your choices so they're still there next time.
+// Each feature lives in its own module:
+//   audio.js      instruments, drones          metronome.js  clicks + Tone.Transport
+//   keyboard.js   the on-screen piano          pitch.js      mic, pitch detection, needle + trail
+//   tuner.js      the Tune tab                 harmony.js    the Harmony tab
+//   storage.js    settings + practice stats    notes.js      note names and music maths
+// This file connects the buttons on screen to those modules and saves your choices.
 
 import * as audio from './audio.js';
+import * as metronome from './metronome.js';
+import * as pitch from './pitch.js';
+import * as tuner from './tuner.js';
+import * as harmony from './harmony.js';
 import { createKeyboard } from './keyboard.js';
-import { loadSettings, saveSettings } from './storage.js';
+import { addPracticeSeconds, bestScoreOverall, getStreak, loadSettings, loadStats, onStatsChange, saveSettings } from './storage.js';
 import { keyLabels, midiToName, prefersFlats, scalePitchClasses } from './notes.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -17,6 +25,7 @@ const KB_LOWEST_START = 36; // C2
 const KB_HIGHEST_START = 60; // C4 (keyboard then ends on C6)
 
 let keyboard = null;
+let currentTab = null;
 
 boot();
 
@@ -24,25 +33,57 @@ function boot() {
   // Tone.js comes from a CDN. If it didn't load (offline on first ever visit),
   // there's nothing we can play — say so on the start screen.
   if (!window.Tone) {
-    showStartError("Couldn't load the audio engine. Check your connection and reload.");
+    showStartError('Couldn’t load the audio engine. Check your connection and reload.');
     return;
   }
 
   audio.initAudio(settings);
+  audio.setDroneVolume(settings.hDroneVolume);
+  pitch.setA4(settings.a4);
+  metronome.initMetronome(settings);
 
   keyboard = createKeyboard($('#keyboard'), {
     start: clampStart(settings.kbStart),
-    onNoteOn: (midi) => audio.noteOn(midi),
+    minStart: KB_LOWEST_START,
+    maxStart: KB_HIGHEST_START,
+    onNoteOn: (midi) => {
+      audio.noteOn(midi);
+      tuner.handleKey(midi);
+    },
     onNoteOff: (midi) => audio.noteOff(midi),
+    onShift: (start) => {
+      saveSettings({ kbStart: start });
+      paintOctave();
+    },
   });
 
   setupStartScreen();
-  setupTabs();
   setupInstruments();
   setupVolume();
   setupScale();
   setupOctave();
   setupSustain();
+  metronome.setupMetronomeUI(settings, saveSettings);
+
+  tuner.initTuner({
+    settings,
+    save: saveSettings,
+    keyboard,
+    flats: scaleFlats,
+    onA4Change: (hz) => {
+      audio.setA4(hz);
+      pitch.setA4(hz);
+      harmony.refreshFromOutside?.();
+    },
+    onRangeChange: (lo, hi) => {
+      centerKeyboardOn(lo, hi);
+      harmony.refreshFromOutside();
+    },
+  });
+  harmony.initHarmony({ settings, save: saveSettings, keyboard });
+
+  setupStats();
+  setupTabs();
   registerServiceWorker();
 }
 
@@ -64,6 +105,8 @@ function setupStartScreen() {
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) audio.ensureRunning();
     });
+    // Fetch the pitch detector now so it's cached for offline use.
+    pitch.preloadDetector();
   });
 }
 
@@ -79,12 +122,30 @@ function showStartError(msg) {
 function setupTabs() {
   const tabs = document.querySelectorAll('.tab');
   const show = (name) => {
+    if (name === currentTab) return;
+    if (currentTab === 'tune') tuner.onHide();
+    if (currentTab === 'harmony') harmony.onHide();
+
     tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
     document.querySelectorAll('.panel').forEach((p) => (p.hidden = p.dataset.panel !== name));
+    currentTab = name;
+    $('#app').dataset.tab = name; // lets CSS adjust layout per tab
     saveSettings({ tab: name });
+
+    // Each tab decides what (if anything) glows on the keyboard.
+    keyboard.setTarget(null);
+    if (name === 'tune') tuner.onShow();
+    if (name === 'harmony') harmony.onShow();
+    // The Play tab doesn't use the mic, so free it (unless a drone is still running).
+    if (name === 'play' && !harmony.isRunning()) pitch.stopMic();
   };
   tabs.forEach((t) => t.addEventListener('click', () => show(t.dataset.tab)));
   show(['play', 'tune', 'harmony'].includes(settings.tab) ? settings.tab : 'play');
+
+  // The mic stops when the app goes to the background (phones require it anyway).
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pitch.stopMic();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -122,7 +183,7 @@ function setupInstruments() {
       status.textContent = 'Loading piano samples… playing Pure tone until they arrive.';
       status.className = 'status';
     } else if (state === 'error') {
-      status.textContent = "Piano samples couldn't load (offline?). Pure tone is filling in — reload when you're online.";
+      status.textContent = 'Piano samples couldn’t load (offline?). Pure tone is filling in — reload when you’re online.';
       status.className = 'status warn';
     } else {
       status.textContent = '';
@@ -141,21 +202,15 @@ function setupVolume() {
   const out = $('#volumeValue');
   slider.value = settings.volume;
   out.textContent = settings.volume;
-  paintSlider(slider);
+  metronome.paintFill(slider);
 
   slider.addEventListener('input', () => {
     const v = Number(slider.value);
     out.textContent = v;
     audio.setVolume(v);
-    paintSlider(slider);
+    metronome.paintFill(slider);
     saveSettings({ volume: v });
   });
-}
-
-// Fill the slider track up to the thumb (CSS reads --fill).
-function paintSlider(slider) {
-  const pct = ((slider.value - slider.min) / (slider.max - slider.min)) * 100;
-  slider.style.setProperty('--fill', pct + '%');
 }
 
 // ---------------------------------------------------------------------------
@@ -193,36 +248,48 @@ function setupScale() {
   });
 }
 
+/** Spell notes with flats when the Play-tab key calls for it (used by the tuner). */
+function scaleFlats() {
+  return prefersFlats(settings.keyTonic, settings.scale);
+}
+
 // ---------------------------------------------------------------------------
 // Octave shift
 // ---------------------------------------------------------------------------
 function setupOctave() {
-  const down = $('#octDown');
-  const up = $('#octUp');
-  const label = $('#rangeLabel');
-
-  function update() {
-    const [lo, hi] = keyboard.getRange();
-    label.textContent = `${midiToName(lo)}–${midiToName(hi)}`;
-    down.disabled = lo <= KB_LOWEST_START;
-    up.disabled = lo >= KB_HIGHEST_START;
-  }
-
-  function shift(semitones) {
+  const shift = (semitones) => {
     const next = clampStart(keyboard.getStart() + semitones);
     keyboard.setStart(next);
     saveSettings({ kbStart: next });
-    update();
-  }
+    paintOctave();
+  };
+  $('#octDown').addEventListener('click', () => shift(-12));
+  $('#octUp').addEventListener('click', () => shift(12));
+  paintOctave();
+}
 
-  down.addEventListener('click', () => shift(-12));
-  up.addEventListener('click', () => shift(12));
-  update();
+function paintOctave() {
+  const [lo, hi] = keyboard.getRange();
+  $('#rangeLabel').textContent = `${midiToName(lo)}–${midiToName(hi)}`;
+  $('#octDown').disabled = lo <= KB_LOWEST_START;
+  $('#octUp').disabled = lo >= KB_HIGHEST_START;
 }
 
 function clampStart(midi) {
   const snapped = Math.round((midi - KB_LOWEST_START) / 12) * 12 + KB_LOWEST_START; // always start on a C
   return Math.max(KB_LOWEST_START, Math.min(KB_HIGHEST_START, snapped));
+}
+
+// After you set your range, show the keyboard window that best matches it.
+function centerKeyboardOn(lo, hi) {
+  const middle = (lo + hi) / 2;
+  let best = KB_LOWEST_START;
+  for (let s = KB_LOWEST_START; s <= KB_HIGHEST_START; s += 12) {
+    if (Math.abs(s + 12 - middle) < Math.abs(best + 12 - middle)) best = s;
+  }
+  keyboard.setStart(best);
+  saveSettings({ kbStart: best });
+  paintOctave();
 }
 
 // ---------------------------------------------------------------------------
@@ -237,6 +304,40 @@ function setupSustain() {
   };
   btn.addEventListener('click', () => set(btn.getAttribute('aria-pressed') !== 'true'));
   set(!!settings.sustain);
+}
+
+// ---------------------------------------------------------------------------
+// Practice stats: streak, best hold, best exercise score
+// ---------------------------------------------------------------------------
+function setupStats() {
+  const paint = () => {
+    const streak = getStreak();
+    $('#statStreak').textContent = streak;
+    $('#statHold').textContent = `${loadStats().bestHold.toFixed(1)}s`;
+    const best = bestScoreOverall();
+    $('#statScore').textContent = best ? `${best}%` : '–';
+  };
+  onStatsChange(paint);
+  paint();
+
+  // Count seconds of actual singing toward today's practice (30 s = a practice day).
+  let last = null;
+  let pending = 0;
+  pitch.onReading((r) => {
+    if (r.midi !== null && last !== null) pending += Math.min(0.1, r.time - last);
+    last = r.time;
+    if (pending >= 5) {
+      addPracticeSeconds(pending);
+      pending = 0;
+    }
+  });
+  pitch.onMicState((on) => {
+    if (!on && pending > 0) {
+      addPracticeSeconds(pending);
+      pending = 0;
+    }
+    last = null;
+  });
 }
 
 // ---------------------------------------------------------------------------

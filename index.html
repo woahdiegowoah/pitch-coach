@@ -20,7 +20,7 @@
 
   <!-- Tone.js (audio engine). A normal script so it's ready before our modules run. -->
   <script src="https://cdn.jsdelivr.net/npm/tone@14.7.77/build/Tone.js" crossorigin="anonymous"></script>
-  <!-- Our app code (ES modules, no build step) -->
+  <!-- Our app code (ES modules, no build step). Pitchy is loaded by js/pitch.js. -->
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -54,8 +54,15 @@
 
     <main class="panels">
 
-      <!-- Play tab: instruments and keyboard settings -->
+      <!-- ================= PLAY ================= -->
       <section class="panel" role="tabpanel" data-panel="play">
+        <!-- Practice stats -->
+        <div class="stats" aria-label="Practice stats">
+          <div class="stat-tile"><span class="stat-num" id="statStreak">0</span><span class="stat-label">day streak</span></div>
+          <div class="stat-tile"><span class="stat-num" id="statHold">0.0s</span><span class="stat-label">best hold</span></div>
+          <div class="stat-tile"><span class="stat-num" id="statScore">–</span><span class="stat-label">best score</span></div>
+        </div>
+
         <div class="group group-instruments">
           <h2 class="label">Instrument</h2>
           <div class="chips" id="instrumentChips" role="radiogroup" aria-label="Instrument"></div>
@@ -81,21 +88,220 @@
             </select>
           </label>
         </div>
-      </section>
 
-      <!-- Tune tab: arrives in Phase 3 -->
-      <section class="panel" role="tabpanel" data-panel="tune" hidden>
-        <div class="placeholder">
-          <p class="placeholder-title">Tuner</p>
-          <p class="muted">Coming in Phase 3: live pitch, needle, pitch trail and match mode.</p>
+        <!-- Metronome -->
+        <div class="card metro">
+          <div class="card-head">
+            <h2 class="label">Metronome</h2>
+            <div class="beat-dots" id="beatDots" aria-hidden="true"></div>
+            <button class="btn primary" id="metroToggle" type="button" aria-pressed="false">Start</button>
+          </div>
+          <div class="bpm-row">
+            <button class="icon-btn" id="bpmDown" type="button" aria-label="Slower">−</button>
+            <div class="bpm"><span id="bpmValue">90</span><small>BPM</small></div>
+            <button class="icon-btn" id="bpmUp" type="button" aria-label="Faster">+</button>
+            <button class="btn tap" id="tapBtn" type="button">Tap tempo</button>
+          </div>
+          <input class="slider" type="range" id="bpmSlider" min="40" max="220" step="1" aria-label="Tempo">
+          <div class="seg" id="meterSeg" role="group" aria-label="Time signature">
+            <button type="button" data-meter="2/4">2/4</button>
+            <button type="button" data-meter="3/4">3/4</button>
+            <button type="button" data-meter="4/4">4/4</button>
+            <button type="button" data-meter="6/8">6/8</button>
+          </div>
+          <label class="label" for="metroVolume">Click volume <output id="metroVolumeValue"></output></label>
+          <input class="slider" type="range" id="metroVolume" min="0" max="100" step="1">
+          <button class="switch" id="countInSwitch" type="button" role="switch" aria-checked="true">
+            <span>Count-in before exercises<small>One bar of clicks so you can get ready</small></span>
+            <span class="switch-track" aria-hidden="true"></span>
+          </button>
         </div>
       </section>
 
-      <!-- Harmony tab: arrives in Phase 4 -->
-      <section class="panel" role="tabpanel" data-panel="harmony" hidden>
-        <div class="placeholder">
-          <p class="placeholder-title">Harmony</p>
-          <p class="muted">Coming in Phase 4: drones, intervals and harmony exercises.</p>
+      <!-- ================= TUNE ================= -->
+      <section class="panel panel-coach" role="tabpanel" data-panel="tune" hidden>
+        <div class="coach-col">
+          <div class="mic-row">
+            <button class="mic-btn" id="tuneMic" type="button" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+              <span>Start listening</span>
+            </button>
+            <div class="level" title="Mic level — the line is the noise gate">
+              <div class="level-fill" id="tuneLevel"></div>
+              <div class="level-gate" id="tuneGateMark"></div>
+            </div>
+          </div>
+          <p class="status warn" id="tuneError" hidden></p>
+          <div id="tuneCoach"></div>
+        </div>
+
+        <div class="side-col">
+          <!-- Match mode -->
+          <div class="card">
+            <button class="switch" id="matchSwitch" type="button" role="switch" aria-checked="false">
+              <span>Match mode<small>Tap a key, then sing it back</small></span>
+              <span class="switch-track" aria-hidden="true"></span>
+            </button>
+            <div class="match-body" id="matchBody" hidden>
+              <span class="pill" id="matchPill" data-status="idle">Tap a key</span>
+              <div class="mini-stat"><span class="stat-num" id="holdNow">0.0s</span><span class="stat-label">hold</span></div>
+              <div class="mini-stat"><span class="stat-num" id="holdBest">0.0s</span><span class="stat-label">best</span></div>
+              <div class="mini-stat"><span class="stat-num" id="matchTally">0/0</span><span class="stat-label">hits</span></div>
+            </div>
+          </div>
+
+          <!-- Range finder -->
+          <div class="card">
+            <div class="card-head">
+              <h2 class="label">My range</h2>
+              <span class="range-value" id="rangeValue">Not set</span>
+            </div>
+            <div class="chips chips-voice" id="voiceTypes" role="radiogroup" aria-label="Voice type"></div>
+            <button class="btn wide" id="findRangeBtn" type="button">Find my range by singing</button>
+            <div class="wizard" id="rangeWizard" hidden>
+              <p class="wizard-step" id="wizardStep"></p>
+              <div class="wizard-live">
+                <span class="wizard-note" id="wizardNote">–</span>
+                <div class="progress"><div class="progress-fill" id="wizardProgress"></div></div>
+              </div>
+              <div class="btn-row">
+                <button class="btn" id="wizardCancel" type="button">Cancel</button>
+                <button class="btn" id="wizardRetry" type="button">Retry</button>
+                <button class="btn primary" id="wizardNext" type="button" disabled>Next</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Reference pitch -->
+          <div class="group">
+            <span class="label">Reference pitch (A4)</span>
+            <div class="stepper">
+              <button class="icon-btn" id="a4Down" type="button" aria-label="Lower reference pitch">−</button>
+              <span class="stepper-value" id="a4Value">440 Hz</span>
+              <button class="icon-btn" id="a4Up" type="button" aria-label="Raise reference pitch">+</button>
+              <button class="btn" id="a4Reset" type="button">440</button>
+            </div>
+          </div>
+
+          <!-- Noise gate -->
+          <div class="group">
+            <label class="label" for="gateSlider">Mic noise gate <output id="gateValue"></output></label>
+            <input class="slider" type="range" id="gateSlider" min="-75" max="-25" step="1">
+            <p class="hint">Raise it if background noise shows up as notes. Lower it if quiet singing isn’t picked up.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= HARMONY ================= -->
+      <section class="panel panel-coach" role="tabpanel" data-panel="harmony" hidden>
+        <div class="coach-col">
+          <div class="banner" id="hpBanner" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="3" y="14" width="4" height="7" rx="1.5"/><rect x="17" y="14" width="4" height="7" rx="1.5"/></svg>
+            <p><b>Headphones recommended.</b> Otherwise the mic hears the app’s notes instead of your voice.</p>
+            <button class="btn" id="hpDismiss" type="button">Got it</button>
+          </div>
+
+          <div class="action-row">
+            <div class="seg" id="hModeSeg" role="group" aria-label="Mode">
+              <button type="button" data-value="drone">Drone</button>
+              <button type="button" data-value="exercise">Exercise</button>
+            </div>
+            <button class="btn primary" id="hStart" type="button">Start drone</button>
+            <button class="mic-btn compact" id="hMic" type="button" aria-pressed="false" aria-label="Microphone">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+              <span>Start listening</span>
+            </button>
+          </div>
+          <div class="now-row">
+            <p class="now" id="hNow" aria-live="polite"></p>
+            <div class="beat-dots small" id="hBeatDots" aria-hidden="true"></div>
+          </div>
+          <p class="status warn" id="hError" hidden></p>
+
+          <div id="harmonyCoach"></div>
+
+          <div class="results" id="hResults" hidden>
+            <div class="results-head">
+              <span class="score" id="hScore" data-status="idle">–</span>
+              <div>
+                <div id="hScoreLabel" class="muted"></div>
+                <div id="hBest" class="best"></div>
+              </div>
+            </div>
+            <div class="note-scores" id="hNoteScores"></div>
+          </div>
+        </div>
+
+        <div class="side-col">
+          <p class="summary" id="hSummary"></p>
+
+          <div class="group row">
+            <label class="field">
+              <span class="label">Root</span>
+              <select id="hRoot"></select>
+            </label>
+            <label class="field">
+              <span class="label">Octave</span>
+              <select id="hOctave"></select>
+            </label>
+          </div>
+          <div class="seg" id="hQualitySeg" role="group" aria-label="Major or minor">
+            <button type="button" data-value="major">Major</button>
+            <button type="button" data-value="minor">Minor</button>
+          </div>
+
+          <div class="group">
+            <span class="label">Interval you sing</span>
+            <div class="chips chips-interval" id="hIntervals" role="radiogroup" aria-label="Interval"></div>
+          </div>
+          <div class="seg" id="hDirectionSeg" role="group" aria-label="Above or below">
+            <button type="button" data-value="above">Above</button>
+            <button type="button" data-value="below">Below</button>
+          </div>
+
+          <!-- Drone-only options -->
+          <div class="group" data-hmode="drone">
+            <label class="field">
+              <span class="label">Drone sound</span>
+              <select id="hDroneInstrument"></select>
+            </label>
+            <button class="switch" id="hChordSwitch" type="button" role="switch" aria-checked="false">
+              <span>Chord drone<small>Root + 3rd + 5th</small></span>
+              <span class="switch-track" aria-hidden="true"></span>
+            </button>
+            <div id="hMuteRow">
+              <button class="switch" id="hMuteSwitch" type="button" role="switch" aria-checked="true">
+                <span>Mute my note<small id="hMuteHint"></small></span>
+                <span class="switch-track" aria-hidden="true"></span>
+              </button>
+            </div>
+            <label class="label" for="hDroneVolume">Drone volume <output id="hDroneVolumeValue"></output></label>
+            <input class="slider" type="range" id="hDroneVolume" min="0" max="100" step="1">
+          </div>
+
+          <!-- Exercise-only options -->
+          <div class="group" data-hmode="exercise">
+            <span class="label">Pattern</span>
+            <div class="chips chips-3" id="hPatterns" role="radiogroup" aria-label="Pattern"></div>
+            <label class="field">
+              <span class="label">Pattern sound</span>
+              <select id="hPatternInstrument"></select>
+            </label>
+            <div class="tempo-row">
+              <button class="icon-btn" id="hBpmDown" type="button" aria-label="Slower">−</button>
+              <span class="stepper-value" id="hBpmValue">90 BPM</span>
+              <button class="icon-btn" id="hBpmUp" type="button" aria-label="Faster">+</button>
+              <span class="muted small" id="hMeterInfo"></span>
+            </div>
+            <button class="switch" id="hKeySwitch" type="button" role="switch" aria-checked="false">
+              <span>Stay in key<small>Off: exact interval on every note. On: thirds/sixths follow the scale.</small></span>
+              <span class="switch-track" aria-hidden="true"></span>
+            </button>
+            <button class="switch" id="hClickSwitch" type="button" role="switch" aria-checked="true">
+              <span>Click track<small>Metronome keeps clicking during the exercise</small></span>
+              <span class="switch-track" aria-hidden="true"></span>
+            </button>
+          </div>
         </div>
       </section>
     </main>

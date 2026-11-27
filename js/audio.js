@@ -1,10 +1,11 @@
 // audio.js — everything that makes sound when you press a key.
 //
 // Signal path:
-//   instrument → its own level trim → keyboard volume (bus) → light reverb → limiter → speakers
+//   keyboard instrument → level trim → keyboard volume (bus) ─┐
+//   drone instrument    → level trim → drone volume ──────────┴→ light reverb → limiter → speakers
+//   metronome clicks (metronome.js) ─────────────────────────────────────────→ limiter
 //
-// The limiter (exported as the "master" input) is shared, so the metronome
-// and drones added in later phases can plug in after the keyboard volume.
+// Drones get their own synth copies so tapping keys never cuts off a drone.
 //
 // Tone.js is loaded from a CDN <script> tag in index.html, so it lives on window.
 
@@ -43,7 +44,11 @@ const TRIM_DB = { piano: 0, pure: -12, organ: -12, strings: -10, voice: -6 };
 // ---------------------------------------------------------------------------
 
 let master = null; // limiter — last stop before the speakers
+let reverb = null; // shared room sound
 let bus = null; // keyboard volume control
+let droneBus = null; // drone volume control
+const droneInstruments = {}; // drone synth copies, built the first time each is used
+let drone = null; // the drone that's playing: { entry, freqs }
 const instruments = {}; // id → { synth, out, state: 'loading' | 'ready' | 'error' }
 let currentId = 'piano';
 let a4 = 440; // reference pitch, so the keyboard matches the tuner
@@ -70,9 +75,10 @@ export function initAudio({ instrument = 'piano', volume = 80, sustain = false, 
   master = new Tone.Limiter(-1).toDestination();
 
   // A touch of room so synths don't sound harsh. Kept low so pitch stays clear.
-  const reverb = new Tone.Reverb({ decay: 2, preDelay: 0.01, wet: 0.14 }).connect(master);
+  reverb = new Tone.Reverb({ decay: 2, preDelay: 0.01, wet: 0.14 }).connect(master);
 
   bus = new Tone.Volume(0).connect(reverb);
+  droneBus = new Tone.Volume(0).connect(reverb);
 
   instruments.piano = buildPiano();
   instruments.pure = buildPure();
@@ -110,7 +116,7 @@ export function ensureRunning() {
   if (Tone.context.state !== 'running') Tone.context.resume().catch(() => {});
 }
 
-/** The shared limiter — later phases (metronome, drones) connect here. */
+/** The shared limiter — the metronome connects here, skipping the reverb. */
 export function getMasterInput() {
   return master;
 }
@@ -249,6 +255,58 @@ function midiFreq(midi) {
 }
 
 // ---------------------------------------------------------------------------
+// Scheduled notes (exercises) and drones (Harmony tab)
+// ---------------------------------------------------------------------------
+
+/**
+ * Play a note at an exact time (from Tone.Transport) for a set duration.
+ * Used by exercises. Uses the same instruments as the keyboard.
+ */
+export function playNote(midi, durationSec, time, instrumentId) {
+  const entry = instruments[instrumentId] && instruments[instrumentId].state === 'ready'
+    ? instruments[instrumentId]
+    : instruments.pure;
+  entry.synth.triggerAttackRelease(midiFreq(midi), durationSec, time, 0.8);
+}
+
+// Instruments that can hold a note forever (the piano fades, so it can't drone).
+export const DRONE_INSTRUMENTS = INSTRUMENTS.filter((i) => i.id !== 'piano');
+const BUILDERS = { pure: buildPure, organ: buildOrgan, strings: buildStrings, voice: buildVoice };
+
+/** Start holding one or more notes (MIDI numbers) until stopDrone() is called. */
+export function startDrone(midis, instrumentId = 'strings') {
+  if (!master) return;
+  ensureRunning();
+  stopDrone();
+  const id = BUILDERS[instrumentId] ? instrumentId : 'strings';
+  let entry = droneInstruments[id];
+  if (!entry) {
+    entry = BUILDERS[id]();
+    entry.out.volume.value = TRIM_DB[id];
+    entry.out.connect(droneBus);
+    droneInstruments[id] = entry;
+  }
+  const freqs = midis.map(midiFreq);
+  entry.synth.triggerAttack(freqs, Tone.immediate(), 0.7);
+  drone = { entry, freqs };
+}
+
+export function stopDrone() {
+  if (!drone) return;
+  drone.entry.synth.triggerRelease(drone.freqs, Tone.immediate());
+  drone = null;
+}
+
+export function isDroneOn() {
+  return drone !== null;
+}
+
+/** Drone volume, 0–100 (same curve as the keyboard volume). */
+export function setDroneVolume(percent) {
+  setLevel(droneBus, percent);
+}
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
@@ -264,10 +322,14 @@ export function getInstrumentState(id) {
 
 /** Keyboard volume, 0–100. Uses a squared curve so the slider feels even. */
 export function setVolume(percent) {
-  if (!bus) return;
+  setLevel(bus, percent);
+}
+
+function setLevel(node, percent) {
+  if (!node) return;
   const v = Math.max(0, Math.min(100, percent)) / 100;
-  bus.mute = v === 0;
-  if (v > 0) bus.volume.rampTo(20 * Math.log10(v * v), 0.05);
+  node.mute = v === 0;
+  if (v > 0) node.volume.rampTo(20 * Math.log10(v * v), 0.05);
 }
 
 export function setSustain(on) {
@@ -278,7 +340,7 @@ export function setSustain(on) {
   }
 }
 
-/** Reference pitch for A4 in Hz (430–450). Affects notes played from now on. */
+/** Reference pitch for A4 in Hz (430–450). Affects notes played from now on (restart a drone to apply). */
 export function setA4(hz) {
   a4 = hz;
 }
