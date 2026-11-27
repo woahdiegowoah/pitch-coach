@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pitch Coach</title>
+  <meta name="description" content="Sing in tune and practice harmonizing against notes the app plays.">
+  <meta name="theme-color" content="#0e1218">
+
+  <!-- Installable app (PWA) -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Pitch Coach">
+
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- Tone.js (audio engine). A normal script so it's ready before our modules run. -->
+  <script src="https://cdn.jsdelivr.net/npm/tone@14.7.77/build/Tone.js" crossorigin="anonymous"></script>
+  <!-- Our app code (ES modules, no build step) -->
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+
+  <!-- ===== Tap to start (unlocks audio on iOS) ===== -->
+  <div id="start" class="start" role="dialog" aria-labelledby="startTitle">
+    <svg class="start-logo" viewBox="0 0 120 72" aria-hidden="true">
+      <path d="M12 64 A48 48 0 0 1 32 26" class="arc off" />
+      <path d="M32 26 A48 48 0 0 1 48 17" class="arc close" />
+      <path d="M48 17 A48 48 0 0 1 72 17" class="arc good" />
+      <path d="M72 17 A48 48 0 0 1 88 26" class="arc close" />
+      <path d="M88 26 A48 48 0 0 1 108 64" class="arc off" />
+      <line x1="60" y1="64" x2="64" y2="22" class="needle" />
+      <circle cx="60" cy="64" r="5" class="hub" />
+    </svg>
+    <h1 id="startTitle" class="start-title">Pitch Coach</h1>
+    <p class="start-sub">Sing in tune. Find the harmony.</p>
+    <button id="startBtn" class="start-btn" type="button">Tap to start</button>
+    <p class="start-hint">Turn your volume up. Headphones help.</p>
+    <p id="startError" class="start-error" hidden></p>
+  </div>
+
+  <!-- ===== Main app ===== -->
+  <div class="app" id="app">
+
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab" role="tab" type="button" data-tab="play" aria-selected="true">Play</button>
+      <button class="tab" role="tab" type="button" data-tab="tune" aria-selected="false">Tune</button>
+      <button class="tab" role="tab" type="button" data-tab="harmony" aria-selected="false">Harmony</button>
+    </nav>
+
+    <main class="panels">
+
+      <!-- Play tab: instruments and keyboard settings -->
+      <section class="panel" role="tabpanel" data-panel="play">
+        <div class="group group-instruments">
+          <h2 class="label">Instrument</h2>
+          <div class="chips" id="instrumentChips" role="radiogroup" aria-label="Instrument"></div>
+          <p class="status" id="instrumentStatus" aria-live="polite"></p>
+        </div>
+
+        <div class="group group-volume">
+          <label class="label" for="volume">Volume <output id="volumeValue" for="volume"></output></label>
+          <input class="slider" type="range" id="volume" min="0" max="100" step="1">
+        </div>
+
+        <div class="group row">
+          <label class="field field-key">
+            <span class="label">Key</span>
+            <select id="keySelect"></select>
+          </label>
+          <label class="field field-scale">
+            <span class="label">Scale</span>
+            <select id="scaleSelect">
+              <option value="none">Off</option>
+              <option value="major">Major</option>
+              <option value="minor">Natural minor</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <!-- Tune tab: arrives in Phase 3 -->
+      <section class="panel" role="tabpanel" data-panel="tune" hidden>
+        <div class="placeholder">
+          <p class="placeholder-title">Tuner</p>
+          <p class="muted">Coming in Phase 3: live pitch, needle, pitch trail and match mode.</p>
+        </div>
+      </section>
+
+      <!-- Harmony tab: arrives in Phase 4 -->
+      <section class="panel" role="tabpanel" data-panel="harmony" hidden>
+        <div class="placeholder">
+          <p class="placeholder-title">Harmony</p>
+          <p class="muted">Coming in Phase 4: drones, intervals and harmony exercises.</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Keyboard controls (shown on every tab) -->
+    <div class="kb-bar">
+      <div class="octave">
+        <button class="icon-btn" id="octDown" type="button" aria-label="Octave down">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7" /></svg>
+        </button>
+        <span class="range-label" id="rangeLabel" aria-live="polite"></span>
+        <button class="icon-btn" id="octUp" type="button" aria-label="Octave up">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+      </div>
+      <button class="toggle" id="sustainBtn" type="button" aria-pressed="false">
+        <span class="toggle-dot" aria-hidden="true"></span>Sustain
+      </button>
+    </div>
+
+    <!-- The keyboard itself (built by js/keyboard.js) -->
+    <div class="keyboard" id="keyboard" aria-label="Piano keyboard"></div>
+  </div>
+
+</body>
+</html>
